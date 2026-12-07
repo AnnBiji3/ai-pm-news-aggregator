@@ -1,0 +1,19 @@
+[project]
+name = "ai-pm-news-aggregator"
+version = "0.1.0"
+description = "AI and PM news aggregator with a daily email digest"
+readme = "README.md"
+authors = [
+    { name = "Ann Biji Abraham", email = "annbiji14@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "feedparser>=6.0.14",
+    "httpx>=0.29.0",
+    "openai>=3.65.0",
+    "psycopg[binary]>=3.3.9",
+    "python-dotenv>=1.2.4",
+    "resend>=2.56.3",
+    "sqlalchemy>=2.1.10",
+    "trafilatura>=2.4.0",
+]

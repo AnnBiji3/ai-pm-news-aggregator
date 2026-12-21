@@ -12,6 +12,7 @@ class Source(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(255))
     kind: Mapped[str] = mapped_column(String(20))  # "youtube" or "blog"
+    category: Mapped[str] = mapped_column(String(20), default="ai")  # "ai" or "pm"
     url: Mapped[str] = mapped_column(String(500), unique=True)
     feed_url: Mapped[str | None] = mapped_column(String(500))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)

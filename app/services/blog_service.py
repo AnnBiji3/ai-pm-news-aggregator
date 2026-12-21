@@ -3,7 +3,7 @@ Blog service.
 
 Connects the blog scraper to the database:
 1. Makes sure each blog exists in the `sources` table
-2. Fetches recent posts from each blog's RSS feed
+2. Fetches recent posts from each blog (RSS feed, or the Anthropic scraper)
 3. Skips posts that are already saved
 4. Saves new posts into the `articles` table
 """
@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 
 from app.database import SessionLocal
 from app.models import Article, Source
+from app.scrapers import anthropic
 from app.scrapers.blog import get_recent_posts
 
 # The blogs to follow. Add more here, labelled "ai" or "pm".
@@ -27,6 +28,13 @@ BLOGS = [
         "url": "https://www.lennysnewsletter.com",
         "feed_url": "https://www.lennysnewsletter.com/feed",
         "category": "pm",
+    },
+    {
+        # No RSS feed, so this one uses the special Anthropic scraper
+        "name": "Anthropic News",
+        "url": "https://www.anthropic.com/news",
+        "feed_url": None,
+        "category": "ai",
     },
 ]
 
@@ -60,7 +68,10 @@ def save_blog_posts(hours: int = 24) -> None:
             source = get_or_create_source(session, blog)
 
             try:
-                posts = get_recent_posts(blog["feed_url"], hours=hours)
+                if blog["feed_url"]:
+                    posts = get_recent_posts(blog["feed_url"], hours=hours)
+                else:
+                    posts = anthropic.get_recent_posts(hours=hours)
             except Exception as error:
                 print(f"  Could not read feed: {type(error).__name__}: {error}")
                 continue
@@ -95,5 +106,5 @@ def save_blog_posts(hours: int = 24) -> None:
 
 
 if __name__ == "__main__":
-    # 168 hours = 7 days for testing. The daily run will use 24.
-    save_blog_posts(hours=168)
+    # 720 hours = 30 days for testing. The daily run will use 24.
+    save_blog_posts(hours=720)

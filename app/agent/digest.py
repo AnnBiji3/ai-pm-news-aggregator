@@ -43,7 +43,9 @@ For each section, pick up to {ITEMS_PER_SECTION} items that matter most to this 
 
 Rules:
 - Only pick an item for the section it belongs to.
-- If several items cover the same story, pick only the best one.
+- Each story appears only ONCE in the whole digest, across both sections. If several articles
+  cover the same story (for example a launch, a review of it, and a guide to it), pick the most
+  useful one as the item and put the ids of the others in "related_ids".
 - Skip customer success stories unless they teach a clear product lesson.
 - An item with no text can still be picked if its title alone is clearly important.
 - For each pick, write a snippet of 1 to 2 plain-English sentences, and one short sentence
@@ -52,8 +54,8 @@ Rules:
 
 Return JSON only, in this shape:
 {{"intro": "one friendly sentence about today's main theme",
-  "ai": [{{"id": 1, "snippet": "...", "why_it_matters": "..."}}],
-  "pm": [{{"id": 2, "snippet": "...", "why_it_matters": "..."}}]}}"""
+  "ai": [{{"id": 1, "snippet": "...", "why_it_matters": "...", "related_ids": [3, 4]}}],
+  "pm": [{{"id": 2, "snippet": "...", "why_it_matters": "...", "related_ids": []}}]}}"""
 
 
 def get_recent_articles(hours: int) -> list[dict]:
@@ -112,19 +114,34 @@ def pick_items(articles: list[dict]) -> dict:
     return json.loads(text)
 
 
-def format_section(heading: str, items: list[dict], by_id: dict) -> list[str]:
-    """Turn the editor's picks into readable lines. Links come from our database, not the AI."""
+def format_section(heading: str, items: list[dict], by_id: dict, used: set) -> list[str]:
+    """Turn the editor's picks into readable lines. Links come from our database, not the AI.
+
+    `used` holds every article id already shown in the digest, so no article appears twice,
+    even if the AI repeats one.
+    """
     lines = [heading, ""]
     number = 1
     for item in items:
         article = by_id.get(item.get("id"))
-        if not article:
-            continue  # ignore any id the AI made up
+        if not article or article["id"] in used:
+            continue  # ignore ids the AI made up, and articles already shown
+        used.add(article["id"])
+
         lines.append(f"{number}. {article['title']} ({article['source']})")
         lines.append(f"   {item.get('snippet', '')}")
         if item.get("why_it_matters"):
             lines.append(f"   💡 Why it matters: {item['why_it_matters']}")
         lines.append(f"   🔗 {article['url']}")
+
+        # Other articles on the same story: one slot, but the extra angles stay one click away
+        for related_id in item.get("related_ids", []):
+            related = by_id.get(related_id)
+            if related and related["id"] not in used:
+                used.add(related["id"])
+                lines.append(f"   📎 Also read: {related['title']} ({related['source']})")
+                lines.append(f"      {related['url']}")
+
         lines.append("")
         number += 1
 
@@ -148,8 +165,9 @@ def build_digest(hours: int = 24) -> str:
     lines = [f"📰 Your AI & PM Daily Digest: {today}", ""]
     if picks.get("intro"):
         lines += [picks["intro"], ""]
-    lines += format_section("🤖 AI NEWS", picks.get("ai", []), by_id)
-    lines += format_section("🧭 PM INSIGHTS", picks.get("pm", []), by_id)
+    used = set()  # article ids already shown, shared by both sections
+    lines += format_section("🤖 AI NEWS", picks.get("ai", []), by_id, used)
+    lines += format_section("🧭 PM INSIGHTS", picks.get("pm", []), by_id, used)
     return "\n".join(lines)
 
 

@@ -29,6 +29,24 @@ BLOGS = [
         "feed_url": "https://www.lennysnewsletter.com/feed",
         "category": "pm",
     },
+        {
+        "name": "Product Growth (Aakash Gupta)",
+        "url": "https://www.news.aakashg.com",
+        "feed_url": "https://www.news.aakashg.com/feed",
+        "category": "pm",
+    },
+    {
+        "name": "The Product Compass",
+        "url": "https://www.productcompass.pm",
+        "feed_url": "https://www.productcompass.pm/feed",
+        "category": "pm",
+    },
+    {
+        "name": "Department of Product",
+        "url": "https://departmentofproduct.substack.com",
+        "feed_url": "https://departmentofproduct.substack.com/feed",
+        "category": "pm",
+    },
     {
         # No RSS feed, so this one uses the special Anthropic scraper
         "name": "Anthropic News",

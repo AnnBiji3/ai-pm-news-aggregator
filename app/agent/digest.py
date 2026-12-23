@@ -11,6 +11,7 @@ inside the free tier's daily request limit.
 """
 
 import json
+import os
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -22,6 +23,8 @@ from app.database import SessionLocal
 from app.models import Article, Source
 
 ITEMS_PER_SECTION = 5
+# Backup model, used when the main model is too busy. Set GEMINI_FALLBACK_MODEL in .env to change it.
+FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-4-neon")
 MAX_ARTICLES_IN_PROMPT = 60
 TEXT_PER_ARTICLE = 1500  # characters of article text sent when there's no saved summary
 
@@ -94,26 +97,45 @@ def pick_items(articles: list[dict]) -> dict:
         for a in articles
     )
 
-    # Retry a few times if Gemini is busy (503), since that's usually temporary
-    for attempt in range(1, 4):
-        try:
-            response = client.models.generate_content(
-                model=MODEL,
-                contents=article_list,
-                config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_PROMPT,
-                    response_mime_type="application/json",
-                ),
-            )
+    # Try the main model, then the backup model. Each gets 3 tries, waiting longer each time,
+    # because "busy" (503) errors are usually temporary.
+    response = None
+    for model in dict.fromkeys([MODEL, FALLBACK_MODEL]):  # skips the backup if it's the same model
+        for attempt, wait in enumerate([20, 40, 0], start=1):
+            try:
+                response = client.models.generate_content(
+                    model=model,
+                    contents=article_list,
+                    config=types.GenerateContentConfig(
+                        system_instruction=SYSTEM_PROMPT,
+                        response_mime_type="application/json",
+                    ),
+                )
+                break
+            except errors.APIError as error:
+                print(f"{model} failed ({error.code}), try {attempt}/3.")
+                if wait:
+                    print(f"Waiting {wait} seconds...")
+                    time.sleep(wait)
+        if response is not None:
             break
-        except errors.ServerError as error:
-            if attempt == 3:
-                raise
-            print(f"Gemini is busy ({error.code}). Waiting 30 seconds, then trying again ({attempt}/3)...")
-            time.sleep(30)
+        print(f"{model} is unavailable right now.")
+
+    if response is None:
+        raise RuntimeError("All Gemini models failed")
 
     text = response.text.strip().removeprefix("```json").removesuffix("```").strip()
     return json.loads(text)
+
+
+def headlines_only(articles: list[dict]) -> dict:
+    """A simple digest without AI: the newest articles per section, with any saved summary."""
+    picks = {"intro": "AI picks are unavailable today, so here are the newest headlines.", "ai": [], "pm": []}
+    for article in articles:  # already newest first
+        section = picks.get(article["section"])
+        if section is not None and len(section) < ITEMS_PER_SECTION:
+            section.append({"id": article["id"], "snippet": article["text"][:280] if article["text"] else ""})
+    return picks
 
 
 def collect_items(section: str, items: list[dict], by_id: dict, used: set) -> list[dict]:
@@ -159,8 +181,13 @@ def build_digest_data(hours: int = 24) -> dict:
     if not articles:
         return data
 
-    picks = pick_items(articles)
     by_id = {a["id"]: a for a in articles}
+    try:
+        picks = pick_items(articles)
+    except Exception as error:
+        # Plan B: if AI is down, still send the newest headlines, so the daily email always arrives
+        print(f"AI picks failed ({type(error).__name__}). Sending a headlines-only digest instead.")
+        picks = headlines_only(articles)
     used = set()  # article ids already shown, shared by both sections
 
     data["intro"] = picks.get("intro", "")

@@ -42,10 +42,12 @@ and a text (either a short summary or the start of the article).
 For each section, pick up to {ITEMS_PER_SECTION} items that matter most to this reader, most important first.
 
 Rules:
-- Only pick an item for the section it belongs to.
-- Each story appears only ONCE in the whole digest, across both sections. If several articles
-  cover the same story (for example a launch, a review of it, and a guide to it), pick the most
-  useful one as the item and put the ids of the others in "related_ids".
+- Only pick an item for the section it belongs to. A "pm" article (for example a PM guide to a new
+  AI model) always goes in PM Insights, never under AI News, and the other way around.
+- Each story appears at most ONCE per section. If several articles in the SAME section cover the
+  same story, pick the most useful one as the item and put the ids of the others in "related_ids".
+  "related_ids" may only hold articles from that same section.
+- A big story may appear once in AI News (the news) and once in PM Insights (the PM lesson).
 - Skip customer success stories unless they teach a clear product lesson.
 - An item with no text can still be picked if its title alone is clearly important.
 - For each pick, write a snippet of 1 to 2 plain-English sentences, and one short sentence
@@ -114,18 +116,21 @@ def pick_items(articles: list[dict]) -> dict:
     return json.loads(text)
 
 
-def format_section(heading: str, items: list[dict], by_id: dict, used: set) -> list[str]:
+def format_section(
+    heading: str, section: str, items: list[dict], by_id: dict, used: set
+) -> list[str]:
     """Turn the editor's picks into readable lines. Links come from our database, not the AI.
 
-    `used` holds every article id already shown in the digest, so no article appears twice,
-    even if the AI repeats one.
+    Only articles whose source category matches `section` ("ai" or "pm") are shown, so PM content
+    can never end up under AI News. `used` holds every article id already shown, so no article
+    appears twice, even if the AI repeats one.
     """
     lines = [heading, ""]
     number = 1
     for item in items:
         article = by_id.get(item.get("id"))
-        if not article or article["id"] in used:
-            continue  # ignore ids the AI made up, and articles already shown
+        if not article or article["id"] in used or article["section"] != section:
+            continue  # ignore made-up ids, articles already shown, and the wrong section
         used.add(article["id"])
 
         lines.append(f"{number}. {article['title']} ({article['source']})")
@@ -137,7 +142,7 @@ def format_section(heading: str, items: list[dict], by_id: dict, used: set) -> l
         # Other articles on the same story: one slot, but the extra angles stay one click away
         for related_id in item.get("related_ids", []):
             related = by_id.get(related_id)
-            if related and related["id"] not in used:
+            if related and related["id"] not in used and related["section"] == section:
                 used.add(related["id"])
                 lines.append(f"   📎 Also read: {related['title']} ({related['source']})")
                 lines.append(f"      {related['url']}")
@@ -166,8 +171,8 @@ def build_digest(hours: int = 24) -> str:
     if picks.get("intro"):
         lines += [picks["intro"], ""]
     used = set()  # article ids already shown, shared by both sections
-    lines += format_section("🤖 AI NEWS", picks.get("ai", []), by_id, used)
-    lines += format_section("🧭 PM INSIGHTS", picks.get("pm", []), by_id, used)
+    lines += format_section("🤖 AI NEWS", "ai", picks.get("ai", []), by_id, used)
+    lines += format_section("🧭 PM INSIGHTS", "pm", picks.get("pm", []), by_id, used)
     return "\n".join(lines)
 
 

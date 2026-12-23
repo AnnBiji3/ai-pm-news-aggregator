@@ -12,6 +12,7 @@ inside the free tier's daily request limit.
 
 import json
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -81,6 +82,8 @@ def get_recent_articles(hours: int) -> list[dict]:
                 "id": article.id,
                 "section": source.category,
                 "source": source.name,
+                "kind": source.kind,  # "youtube" or "blog"
+                "summary": article.summary,
                 "title": article.title,
                 "text": article.summary or (article.content or "")[:TEXT_PER_ARTICLE],
                 "url": article.url,
@@ -98,7 +101,8 @@ def pick_items(articles: list[dict]) -> dict:
     )
 
     # Try the main model, then the backup model. Each gets 3 tries, waiting longer each time,
-    # because "busy" (503) errors are usually temporary.
+    # because "busy" (503) errors are usually temporary. A 429 (daily limit used up) skips
+    # straight to the next model, since waiting a minute won't bring the quota back.
     response = None
     for model in dict.fromkeys([MODEL, FALLBACK_MODEL]):  # skips the backup if it's the same model
         for attempt, wait in enumerate([20, 40, 0], start=1):
@@ -114,6 +118,9 @@ def pick_items(articles: list[dict]) -> dict:
                 break
             except errors.APIError as error:
                 print(f"{model} failed ({error.code}), try {attempt}/3.")
+                if error.code == 429:
+                    print("Daily limit reached for this model, so waiting won't help. Moving on.")
+                    break  # 429 = quota used up: retrying the same model just wastes time
                 if wait:
                     print(f"Waiting {wait} seconds...")
                     time.sleep(wait)
@@ -128,13 +135,33 @@ def pick_items(articles: list[dict]) -> dict:
     return json.loads(text)
 
 
+def short_preview(text: str, limit: int = 240) -> str:
+    """A clean, short preview: no [music]-style tags, cut at a word boundary, with an ellipsis."""
+    text = re.sub(r"\[[^\]]*\]|>>", " ", text)  # drop transcript tags like [music] and speaker marks
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) <= limit:
+        return text
+    return text[:limit].rsplit(" ", 1)[0] + "…"
+
+
 def headlines_only(articles: list[dict]) -> dict:
-    """A simple digest without AI: the newest articles per section, with any saved summary."""
+    """A simple digest without AI: the newest articles per section.
+
+    The snippet is the saved AI summary if there is one, or the start of a blog post.
+    Raw video transcripts are skipped, since their first lines are usually not a useful preview.
+    """
     picks = {"intro": "AI picks are unavailable today, so here are the newest headlines.", "ai": [], "pm": []}
     for article in articles:  # already newest first
         section = picks.get(article["section"])
-        if section is not None and len(section) < ITEMS_PER_SECTION:
-            section.append({"id": article["id"], "snippet": article["text"][:280] if article["text"] else ""})
+        if section is None or len(section) >= ITEMS_PER_SECTION:
+            continue
+        if article["summary"]:
+            snippet = article["summary"]
+        elif article["kind"] == "blog" and article["text"]:
+            snippet = short_preview(article["text"])
+        else:
+            snippet = ""
+        section.append({"id": article["id"], "snippet": snippet})
     return picks
 
 

@@ -116,64 +116,87 @@ def pick_items(articles: list[dict]) -> dict:
     return json.loads(text)
 
 
-def format_section(
-    heading: str, section: str, items: list[dict], by_id: dict, used: set
-) -> list[str]:
-    """Turn the editor's picks into readable lines. Links come from our database, not the AI.
+def collect_items(section: str, items: list[dict], by_id: dict, used: set) -> list[dict]:
+    """Turn the editor's picks into clean items. Titles and links come from our database, not the AI.
 
-    Only articles whose source category matches `section` ("ai" or "pm") are shown, so PM content
+    Only articles whose source category matches `section` ("ai" or "pm") are kept, so PM content
     can never end up under AI News. `used` holds every article id already shown, so no article
     appears twice, even if the AI repeats one.
     """
-    lines = [heading, ""]
-    number = 1
+    result = []
     for item in items:
         article = by_id.get(item.get("id"))
         if not article or article["id"] in used or article["section"] != section:
             continue  # ignore made-up ids, articles already shown, and the wrong section
         used.add(article["id"])
 
-        lines.append(f"{number}. {article['title']} ({article['source']})")
-        lines.append(f"   {item.get('snippet', '')}")
-        if item.get("why_it_matters"):
-            lines.append(f"   💡 Why it matters: {item['why_it_matters']}")
-        lines.append(f"   🔗 {article['url']}")
-
-        # Other articles on the same story: one slot, but the extra angles stay one click away
+        # Other articles on the same story, from the same section only
+        related = []
         for related_id in item.get("related_ids", []):
-            related = by_id.get(related_id)
-            if related and related["id"] not in used and related["section"] == section:
-                used.add(related["id"])
-                lines.append(f"   📎 Also read: {related['title']} ({related['source']})")
-                lines.append(f"      {related['url']}")
+            other = by_id.get(related_id)
+            if other and other["id"] not in used and other["section"] == section:
+                used.add(other["id"])
+                related.append({"title": other["title"], "source": other["source"], "url": other["url"]})
 
-        lines.append("")
-        number += 1
+        result.append(
+            {
+                "title": article["title"],
+                "source": article["source"],
+                "url": article["url"],
+                "snippet": item.get("snippet", ""),
+                "why": item.get("why_it_matters", ""),
+                "related": related,
+            }
+        )
+    return result
 
-    if number == 1:
-        lines.append("Nothing new in this section today.")
-        lines.append("")
-    return lines
 
+def build_digest_data(hours: int = 24) -> dict:
+    """Build the digest as structured data, so text and email can each format it their own way."""
+    data = {"date": datetime.now().strftime("%A, %b %d, %Y"), "hours": hours, "intro": "", "ai": [], "pm": []}
 
-def build_digest(hours: int = 24) -> str:
-    """Build the full digest text for the last `hours` hours."""
     articles = get_recent_articles(hours)
-    today = datetime.now().strftime("%A, %b %d, %Y")
-
     if not articles:
-        return f"📰 Your AI & PM Daily Digest: {today}\n\nNo new articles in the last {hours} hours."
+        return data
 
     picks = pick_items(articles)
     by_id = {a["id"]: a for a in articles}
-
-    lines = [f"📰 Your AI & PM Daily Digest: {today}", ""]
-    if picks.get("intro"):
-        lines += [picks["intro"], ""]
     used = set()  # article ids already shown, shared by both sections
-    lines += format_section("🤖 AI NEWS", "ai", picks.get("ai", []), by_id, used)
-    lines += format_section("🧭 PM INSIGHTS", "pm", picks.get("pm", []), by_id, used)
+
+    data["intro"] = picks.get("intro", "")
+    data["ai"] = collect_items("ai", picks.get("ai", []), by_id, used)
+    data["pm"] = collect_items("pm", picks.get("pm", []), by_id, used)
+    return data
+
+
+def format_text(data: dict) -> str:
+    """Plain-text version of the digest (for the terminal and for email apps without HTML)."""
+    lines = [f"Your AI & PM Daily Digest: {data['date']}", ""]
+    if not data["ai"] and not data["pm"]:
+        return "\n".join(lines + [f"No new articles in the last {data['hours']} hours."])
+
+    if data["intro"]:
+        lines += [data["intro"], ""]
+
+    for heading, key in (("AI NEWS", "ai"), ("PM INSIGHTS", "pm")):
+        lines += [heading, ""]
+        if not data[key]:
+            lines += ["Nothing new in this section today.", ""]
+        for number, item in enumerate(data[key], start=1):
+            lines.append(f"{number}. {item['title']} ({item['source']})")
+            lines.append(f"   {item['snippet']}")
+            if item["why"]:
+                lines.append(f"   Why it matters: {item['why']}")
+            lines.append(f"   {item['url']}")
+            for other in item["related"]:
+                lines.append(f"   Also read: {other['title']} ({other['source']}) {other['url']}")
+            lines.append("")
     return "\n".join(lines)
+
+
+def build_digest(hours: int = 24) -> str:
+    """Build the full digest as plain text."""
+    return format_text(build_digest_data(hours))
 
 
 if __name__ == "__main__":

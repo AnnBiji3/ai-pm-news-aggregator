@@ -1,0 +1,30 @@
+name: Daily digest
+
+on:
+  schedule:
+    - cron: "0 12 * * *" # every day at 12:00 UTC = 7:00 AM in Boston (winter time)
+  workflow_dispatch: # adds a "Run workflow" button for manual test runs
+
+jobs:
+  send-digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20 # stop the run if something hangs
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Install Python and the project's packages
+        run: uv sync
+
+      - name: Collect news, build the digest, and email it
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_FALLBACK_MODEL: ${{ secrets.GEMINI_FALLBACK_MODEL }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          DIGEST_TO_EMAIL: ${{ secrets.DIGEST_TO_EMAIL }}
+        run: uv run python -m app.main

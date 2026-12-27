@@ -1,9 +1,10 @@
-
 """
 YouTube scraper.
 
 Takes a list of YouTube channels, finds videos posted in the last N hours
 using each channel's RSS feed, and fetches the transcript for each video.
+Each video also keeps its description from the feed, as a backup when the
+transcript can't be fetched.
 Saving to the database comes later; this file only tests the core logic.
 """
 
@@ -57,6 +58,9 @@ def get_recent_videos(channel_id: str, hours: int = 24) -> list[dict]:
     for entry in feed.entries:
         published = datetime(*entry.published_parsed[:6], tzinfo=timezone.utc)
         if published >= cutoff:
+            # The text the channel wrote under the video. It comes with the RSS feed,
+            # so it still works when YouTube blocks transcripts (for example on cloud servers).
+            description = (entry.get("media_description") or entry.get("summary") or "").strip()
             videos.append(
                 {
                     "video_id": entry.yt_videoid,
@@ -64,6 +68,7 @@ def get_recent_videos(channel_id: str, hours: int = 24) -> list[dict]:
                     "url": entry.link,
                     "channel": channel_name,
                     "published_at": published,
+                    "description": description,
                 }
             )
     return videos

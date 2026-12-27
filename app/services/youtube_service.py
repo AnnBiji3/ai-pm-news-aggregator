@@ -5,8 +5,9 @@ Connects the YouTube scraper to the database:
 1. Makes sure each channel exists in the `sources` table
 2. Fetches recent videos from each channel's RSS feed
 3. Skips Shorts and videos that are already saved
-4. Saves new videos (with transcripts) into the `articles` table
-5. Retries transcripts for saved videos that didn't get one last time
+4. Saves new videos into the `articles` table, with the transcript as their text
+5. If the transcript is blocked (YouTube blocks cloud servers like GitHub's),
+   uses the video's description from the RSS feed instead
 """
 
 import time
@@ -44,9 +45,24 @@ def get_or_create_source(session, channel: dict, channel_id: str) -> Source:
     return source
 
 
+def video_text(video: dict) -> tuple[str | None, bool]:
+    """The best text we can get for a video: the transcript, or else its description.
+
+    Returns (text, used_description). A description is labelled so the AI knows it's
+    a short summary written by the channel, not the full spoken content.
+    """
+    transcript = get_transcript(video["video_id"])
+    time.sleep(2)  # pause so YouTube doesn't block us
+    if transcript:
+        return transcript, False
+    if video.get("description"):
+        return f"Video description: {video['description']}", True
+    return None, False
+
+
 def save_youtube_videos(hours: int = 24) -> None:
     """Fetch recent videos from every channel and save the new ones."""
-    saved, already_saved, shorts_skipped, transcripts_added = 0, 0, 0, 0
+    saved, already_saved, shorts_skipped, used_description = 0, 0, 0, 0
 
     with SessionLocal() as session:
         for channel in YOUTUBE_CHANNELS:
@@ -63,19 +79,19 @@ def save_youtube_videos(hours: int = 24) -> None:
                     shorts_skipped += 1
                     continue
 
-                # Already saved? Don't add it again, but retry the transcript if it's missing
+                # Already saved? Don't add it again, but fill in its text if it has none yet
                 existing = session.scalar(
                     select(Article).where(Article.external_id == video["video_id"])
                 )
                 if existing:
                     already_saved += 1
                     if existing.content is None:
-                        existing.content = get_transcript(video["video_id"])
-                        time.sleep(2)  # pause so YouTube doesn't block us
-                        if existing.content:
-                            transcripts_added += 1
+                        existing.content, from_description = video_text(video)
+                        used_description += from_description
                     continue
 
+                content, from_description = video_text(video)
+                used_description += from_description
                 session.add(
                     Article(
                         source_id=source.id,
@@ -83,11 +99,10 @@ def save_youtube_videos(hours: int = 24) -> None:
                         url=video["url"],
                         external_id=video["video_id"],
                         published_at=video["published_at"],
-                        content=get_transcript(video["video_id"]),
+                        content=content,
                     )
                 )
                 saved += 1
-                time.sleep(2)  # pause so YouTube doesn't block us
 
         session.commit()
         total = session.scalar(select(func.count(Article.id)))
@@ -95,7 +110,7 @@ def save_youtube_videos(hours: int = 24) -> None:
     print("\n===== SUMMARY =====")
     print(f"New videos saved:      {saved}")
     print(f"Already in database:   {already_saved}")
-    print(f"Transcripts added now: {transcripts_added}")
+    print(f"Used description (no transcript): {used_description}")
     print(f"Shorts skipped:        {shorts_skipped}")
     print(f"Total articles stored: {total}")
 

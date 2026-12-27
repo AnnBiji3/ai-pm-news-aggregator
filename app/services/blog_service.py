@@ -9,7 +9,7 @@ Connects the blog scraper to the database:
 """
 
 from sqlalchemy import func, select
-
+from app import health
 from app.database import SessionLocal
 from app.models import Article, Source
 from app.scrapers import anthropic
@@ -90,8 +90,10 @@ def save_blog_posts(hours: int = 24) -> None:
                     posts = get_recent_posts(blog["feed_url"], hours=hours)
                 else:
                     posts = anthropic.get_recent_posts(hours=hours)
+            
             except Exception as error:
                 print(f"  Could not read feed: {type(error).__name__}: {error}")
+                health.report(f"{blog['name']} couldn't be read ({health.describe_error(error)}).")
                 continue
 
             print(f"  Found {len(posts)} recent post(s)")

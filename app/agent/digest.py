@@ -223,11 +223,20 @@ def build_digest_data(hours: int = 24) -> dict:
     return data
 
 
+def format_health(data: dict) -> list[str]:
+    """Plain-text lines for today's source problems (empty if everything worked)."""
+    issues = data.get("health") or []
+    if not issues:
+        return []
+    return ["", "Source health:"] + [f"- {issue}" for issue in issues]
+
+
 def format_text(data: dict) -> str:
     """Plain-text version of the digest (for the terminal and for email apps without HTML)."""
     lines = [f"Your AI & PM Daily Digest: {data['date']}", ""]
     if not data["ai"] and not data["pm"]:
-        return "\n".join(lines + [f"No new articles in the last {data['hours']} hours."])
+        lines.append(f"No new articles in the last {data['hours']} hours.")
+        return "\n".join(lines + format_health(data))
 
     if data["intro"]:
         lines += [data["intro"], ""]
@@ -245,7 +254,7 @@ def format_text(data: dict) -> str:
             for other in item["related"]:
                 lines.append(f"   Also read: {other['title']} ({other['source']}) {other['url']}")
             lines.append("")
-    return "\n".join(lines)
+    return "\n".join(lines + format_health(data))
 
 
 def build_digest(hours: int = 24) -> str:

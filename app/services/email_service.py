@@ -62,6 +62,19 @@ def render_section(title: str, items: list[dict]) -> str:
     return heading + "".join(render_item(n, item) for n, item in enumerate(items, start=1))
 
 
+def render_health(issues: list[str]) -> str:
+    """A small warning box listing today's source problems. Nothing at all when everything worked."""
+    if not issues:
+        return ""
+    items = "".join(f'<li style="margin:0 0 4px;">{escape(issue)}</li>' for issue in issues)
+    return (
+        f'<div style="margin:28px 0 0;padding:12px 14px;border:1px solid #f0c36d;background:#fff8e6;'
+        f'border-radius:6px;font-size:13px;line-height:1.5;color:{INK};">'
+        f'<strong>⚠️ Source health</strong>'
+        f'<ul style="margin:6px 0 0;padding-left:18px;">{items}</ul></div>'
+    )
+
+
 def render_html(data: dict) -> str:
     """The whole email as HTML."""
     body = [
@@ -77,6 +90,7 @@ def render_html(data: dict) -> str:
     else:
         body.append(f'<p style="color:{MUTED};">No new articles in the last {data["hours"]} hours.</p>')
 
+    body.append(render_health(data.get("health") or []))
     body.append(
         f'<p style="margin:32px 0 0;padding-top:12px;border-top:1px solid {LINE};font-size:12px;color:{MUTED};">'
         "Picked and summarized by your AI &amp; PM News Aggregator.</p>"

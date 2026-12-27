@@ -15,6 +15,7 @@ from urllib.parse import urljoin
 import requests
 from bs4 import BeautifulSoup
 
+from app import health
 from app.scrapers.blog import HEADERS
 
 NEWS_URL = "https://www.anthropic.com/news"
@@ -133,8 +134,13 @@ def get_recent_posts(hours: int = 24) -> list[dict]:
     # The news page only shows the day, not the time, so we compare by date
     cutoff_date = (datetime.now(timezone.utc) - timedelta(hours=hours)).date()
 
+    links = get_article_links()
+    if not links:
+        # The page loaded but no dated articles were found: the site's layout probably changed
+        health.report("Anthropic News: no articles found on the news page (its layout may have changed).")
+
     posts = []
-    for url, date in get_article_links().items():
+    for url, date in links.items():
         if date.date() < cutoff_date:
             continue
         try:

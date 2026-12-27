@@ -13,6 +13,7 @@ so GitHub marks it as failed and you get notified.
 
 import sys
 
+from app import health
 from app import models  # noqa: F401  (loads the table definitions so create_all can see them)
 from app.agent.digest import build_digest_data
 from app.database import Base, engine
@@ -31,6 +32,7 @@ def run_step(name: str, step) -> bool:
         return True
     except Exception as error:
         print(f"!! {name} failed: {type(error).__name__}: {error}")
+        health.report(f"The {name} step failed ({health.describe_error(error)}).")
         return False
 
 
@@ -44,6 +46,7 @@ def main() -> int:
     print("\n=== Digest and email ===")
     try:
         digest = build_digest_data(hours=HOURS)
+        digest["health"] = health.issues  # problems found today, shown at the bottom of the email
         email_id = send_digest(digest)
     except Exception as error:
         print(f"!! Digest or email failed: {type(error).__name__}: {error}")

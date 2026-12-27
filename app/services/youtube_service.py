@@ -14,6 +14,7 @@ import time
 
 from sqlalchemy import func, select
 
+from app import health
 from app.database import SessionLocal
 from app.models import Article, Source
 from app.scrapers.youtube import RSS_URL, get_channel_id, get_recent_videos, get_transcript
@@ -69,6 +70,7 @@ def save_youtube_videos(hours: int = 24) -> None:
             print(f"Checking {channel['handle']}...")
             channel_id = get_channel_id(channel["handle"])
             if not channel_id:
+                health.report(f"{channel['name']} (YouTube): couldn't find the channel.")
                 continue
 
             source = get_or_create_source(session, channel, channel_id)
@@ -106,6 +108,12 @@ def save_youtube_videos(hours: int = 24) -> None:
 
         session.commit()
         total = session.scalar(select(func.count(Article.id)))
+
+    if used_description:
+        health.report(
+            f"{used_description} YouTube video(s) had no transcript (blocked or turned off), "
+            "so their description was used instead."
+        )
 
     print("\n===== SUMMARY =====")
     print(f"New videos saved:      {saved}")

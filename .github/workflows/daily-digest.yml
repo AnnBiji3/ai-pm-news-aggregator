@@ -2,7 +2,7 @@ name: Daily digest
 
 on:
   schedule:
-    - cron: "0 12 * * *" # every day at 12:00 UTC = 7:00 AM in Boston (winter time)
+    - cron: "17 11 * * *" # every day at 11:17 UTC = 6:17 AM in Boston (winter time); off the busy top of the hour
   workflow_dispatch: # adds a "Run workflow" button for manual test runs
 
 jobs:

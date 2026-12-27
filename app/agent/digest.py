@@ -15,6 +15,7 @@ import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from google.genai import errors, types
 from sqlalchemy import select
@@ -27,6 +28,9 @@ ITEMS_PER_SECTION = 5
 # Backup model, used when the main model is too busy. Set GEMINI_FALLBACK_MODEL in .env to change it.
 FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-4-neon")
 MAX_ARTICLES_IN_PROMPT = 60
+# The reader's time zone, so the date in the email matches their calendar.
+# GitHub's computers run on UTC, which is already "tomorrow" in the evening in Boston.
+READER_TIMEZONE = ZoneInfo(os.getenv("DIGEST_TIMEZONE", "America/New_York"))
 TEXT_PER_ARTICLE = 1500  # characters of article text sent when there's no saved summary
 
 # Who the digest is for. Edit this to change what the editor picks.
@@ -202,7 +206,7 @@ def collect_items(section: str, items: list[dict], by_id: dict, used: set) -> li
 
 def build_digest_data(hours: int = 24) -> dict:
     """Build the digest as structured data, so text and email can each format it their own way."""
-    data = {"date": datetime.now().strftime("%A, %b %d, %Y"), "hours": hours, "intro": "", "ai": [], "pm": []}
+    data = {"date": datetime.now(READER_TIMEZONE).strftime("%A, %b %d, %Y"), "hours": hours, "intro": "", "ai": [], "pm": []}
 
     articles = get_recent_articles(hours)
     if not articles:

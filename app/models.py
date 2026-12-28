@@ -36,6 +36,7 @@ class Article(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     content: Mapped[str | None] = mapped_column(Text)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     summary: Mapped[str | None] = mapped_column(Text)
 
     source: Mapped[Source] = relationship(back_populates="articles")

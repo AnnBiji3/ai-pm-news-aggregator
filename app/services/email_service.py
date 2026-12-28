@@ -88,8 +88,14 @@ def render_html(data: dict) -> str:
         body.append(render_section("🤖 AI News", data["ai"]))
         body.append(render_section("🧭 PM Insights", data["pm"]))
     else:
-        body.append(f'<p style="color:{MUTED};">No new articles in the last {data["hours"]} hours.</p>')
+        body.append(f'<p style="color:{MUTED};">No new articles since your last digest.</p>')
 
+    if data.get("agent_read"):
+        count = len(data["agent_read"])
+        body.append(
+            f'<p style="margin:28px 0 0;font-size:13px;color:{MUTED};">'
+            f"🔎 The research agent read {count} full article{'s' if count != 1 else ''} for this digest.</p>"
+        )
     body.append(render_health(data.get("health") or []))
     body.append(
         f'<p style="margin:32px 0 0;padding-top:12px;border-top:1px solid {LINE};font-size:12px;color:{MUTED};">'
@@ -122,6 +128,6 @@ if __name__ == "__main__":
     # Test: build a digest (1 Gemini request) and email it
     from app.agent.digest import build_digest_data
 
-    digest = build_digest_data(hours=72)
+    digest = build_digest_data()  # a test email: articles are NOT marked as sent
     email_id = send_digest(digest)
     print(f"Digest emailed to {TO_EMAIL} (Resend id: {email_id})")

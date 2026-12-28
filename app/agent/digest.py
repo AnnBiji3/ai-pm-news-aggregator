@@ -18,8 +18,9 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from google.genai import errors, types
-from sqlalchemy import select
+from sqlalchemy import select, update
 
+from app.agent.researcher import research_thin_items
 from app.agent.summarizer import MODEL, client
 from app.database import SessionLocal
 from app.models import Article, Source
@@ -32,6 +33,10 @@ MAX_ARTICLES_IN_PROMPT = 60
 # GitHub's computers run on UTC, which is already "tomorrow" in the evening in Boston.
 READER_TIMEZONE = ZoneInfo(os.getenv("DIGEST_TIMEZONE", "America/New_York"))
 TEXT_PER_ARTICLE = 1500  # characters of article text sent when there's no saved summary
+# How far back to look for articles the reader hasn't been sent yet.
+# A few days, so quiet days (like holidays) and late runs don't lose good articles.
+LOOKBACK_DAYS = int(os.getenv("DIGEST_LOOKBACK_DAYS", "3"))
+MIN_TEXT_CHARS = 40  # articles with less text than this are too thin to summarize, so they're skipped
 
 # Who the digest is for. Edit this to change what the editor picks.
 USER_INSIGHTS = """The reader is a graduate student in Engineering Management at Northeastern University,
@@ -45,7 +50,7 @@ SYSTEM_PROMPT = f"""You are the editor of a personal daily news digest.
 About the reader:
 {USER_INSIGHTS}
 
-You will get a list of recent articles. Each has an id, a section ("ai" or "pm"), a source, a title,
+You will get a list of articles the reader hasn't been sent yet. Each has an id, a section ("ai" or "pm"), a source, a title,
 and a text (either a short summary or the start of the article).
 For each section, pick up to {ITEMS_PER_SECTION} items that matter most to this reader, most important first.
 
@@ -57,7 +62,8 @@ Rules:
   "related_ids" may only hold articles from that same section.
 - A big story may appear once in AI News (the news) and once in PM Insights (the PM lesson).
 - Skip customer success stories unless they teach a clear product lesson.
-- An item with no text can still be picked if its title alone is clearly important.
+- Skip items whose text is too thin to say anything useful. Never write that a summary
+  or text is "not available"; if you can't say something real about an item, leave it out.
 - For each pick, write a snippet of 1 to 2 plain-English sentences, and one short sentence
   on why it matters for an aspiring AI product manager.
 - Only use ids from the list. Do not invent facts.
@@ -68,20 +74,20 @@ Return JSON only, in this shape:
   "pm": [{{"id": 2, "snippet": "...", "why_it_matters": "...", "related_ids": []}}]}}"""
 
 
-def get_recent_articles(hours: int) -> list[dict]:
-    """Return articles from the last `hours` hours, newest first, with their source info."""
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+def get_unsent_articles(days: int = LOOKBACK_DAYS) -> list[dict]:
+    """Articles from the last `days` days that haven't been in a digest yet, newest first."""
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
 
     with SessionLocal() as session:
         rows = session.execute(
             select(Article, Source)
             .join(Source, Article.source_id == Source.id)
-            .where(Article.published_at >= cutoff)
+            .where(Article.sent_at.is_(None), Article.published_at >= cutoff)
             .order_by(Article.published_at.desc())
             .limit(MAX_ARTICLES_IN_PROMPT)
         ).all()
 
-        return [
+        articles = [
             {
                 "id": article.id,
                 "section": source.category,
@@ -94,6 +100,18 @@ def get_recent_articles(hours: int) -> list[dict]:
             }
             for article, source in rows
         ]
+    return articles
+
+
+def mark_as_sent(article_ids: list[int]) -> None:
+    """Remember which articles were emailed, so they're never sent again."""
+    if not article_ids:
+        return
+    with SessionLocal() as session:
+        session.execute(
+            update(Article).where(Article.id.in_(article_ids)).values(sent_at=datetime.now(timezone.utc))
+        )
+        session.commit()
 
 
 def pick_items(articles: list[dict]) -> dict:
@@ -193,6 +211,7 @@ def collect_items(section: str, items: list[dict], by_id: dict, used: set) -> li
 
         result.append(
             {
+                "id": article["id"],
                 "title": article["title"],
                 "source": article["source"],
                 "url": article["url"],
@@ -204,11 +223,30 @@ def collect_items(section: str, items: list[dict], by_id: dict, used: set) -> li
     return result
 
 
-def build_digest_data(hours: int = 24) -> dict:
-    """Build the digest as structured data, so text and email can each format it their own way."""
-    data = {"date": datetime.now(READER_TIMEZONE).strftime("%A, %b %d, %Y"), "hours": hours, "intro": "", "ai": [], "pm": []}
+def build_digest_data() -> dict:
+    """Build the digest as structured data, so text and email can each format it their own way.
 
-    articles = get_recent_articles(hours)
+    "article_ids" lists every article shown (main items and "Also read" links), so they can be
+    marked as sent once the email has gone out.
+    """
+    data = {
+        "date": datetime.now(READER_TIMEZONE).strftime("%A, %b %d, %Y"),
+        "intro": "",
+        "ai": [],
+        "pm": [],
+        "article_ids": [],
+        "agent_read": [],
+    }
+
+    articles = get_unsent_articles()
+    if not articles:
+        return data
+
+    # The research agent reads thin articles in full where it thinks it's worth it
+    data["agent_read"] = research_thin_items(articles)
+
+    # Anything still too thin to say something useful about is left out
+    articles = [a for a in articles if len((a["text"] or "").strip()) >= MIN_TEXT_CHARS]
     if not articles:
         return data
 
@@ -224,7 +262,14 @@ def build_digest_data(hours: int = 24) -> dict:
     data["intro"] = picks.get("intro", "")
     data["ai"] = collect_items("ai", picks.get("ai", []), by_id, used)
     data["pm"] = collect_items("pm", picks.get("pm", []), by_id, used)
+    data["article_ids"] = sorted(used)
     return data
+
+
+def format_agent(data: dict) -> list[str]:
+    """One plain-text line saying what the research agent read today (empty if nothing)."""
+    read = data.get("agent_read") or []
+    return ["", f"Research agent read {len(read)} full article(s) for this digest."] if read else []
 
 
 def format_health(data: dict) -> list[str]:
@@ -239,8 +284,8 @@ def format_text(data: dict) -> str:
     """Plain-text version of the digest (for the terminal and for email apps without HTML)."""
     lines = [f"Your AI & PM Daily Digest: {data['date']}", ""]
     if not data["ai"] and not data["pm"]:
-        lines.append(f"No new articles in the last {data['hours']} hours.")
-        return "\n".join(lines + format_health(data))
+        lines.append("No new articles since your last digest.")
+        return "\n".join(lines + format_agent(data) + format_health(data))
 
     if data["intro"]:
         lines += [data["intro"], ""]
@@ -258,14 +303,13 @@ def format_text(data: dict) -> str:
             for other in item["related"]:
                 lines.append(f"   Also read: {other['title']} ({other['source']}) {other['url']}")
             lines.append("")
-    return "\n".join(lines + format_health(data))
+    return "\n".join(lines + format_agent(data) + format_health(data))
 
 
-def build_digest(hours: int = 24) -> str:
+def build_digest() -> str:
     """Build the full digest as plain text."""
-    return format_text(build_digest_data(hours))
+    return format_text(build_digest_data())
 
 
 if __name__ == "__main__":
-    # 72 hours for testing; the daily run will use 24.
-    print(build_digest(hours=72))
+    print(build_digest())  # a preview only: it doesn't mark anything as sent

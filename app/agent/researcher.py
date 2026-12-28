@@ -106,6 +106,7 @@ def research_thin_items(articles: list[dict]) -> list[str]:
     """
     thin = {a["id"]: a for a in articles if is_thin(a)}
     if not thin:
+        print("Research agent: no thin articles today, nothing to read.")
         return []
 
     article_list = "\n".join(

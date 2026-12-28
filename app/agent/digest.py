@@ -62,6 +62,8 @@ Rules:
   "related_ids" may only hold articles from that same section.
 - A big story may appear once in AI News (the news) and once in PM Insights (the PM lesson).
 - Skip customer success stories unless they teach a clear product lesson.
+- Keep variety: use at most 2 items from the same company per section (for example, "OpenAI"
+  and "OpenAI News" count as one company), unless there are no other good items.
 - Skip items whose text is too thin to say anything useful. Never write that a summary
   or text is "not available"; if you can't say something real about an item, leave it out.
 - For each pick, write a snippet of 1 to 2 plain-English sentences, and one short sentence
